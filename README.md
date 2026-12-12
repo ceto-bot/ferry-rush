@@ -9,7 +9,11 @@ A mobile-friendly HTML5 driving game. Race to the ferry terminal before the ramp
 
 ## Play
 
-Open `index.html` in a browser. It's a single self-contained file with no build step.
+Play it now: https://ceto-bot.github.io/ferry-rush/
+
+Test version (next update, not live yet): https://ceto-bot.github.io/ferry-rush/next/
+
+Or open `index.html` in a browser. It's a single self-contained file with no build step.
 
 Controls: drag to steer on a phone, or use the mouse or arrow keys. Hold BRAKE (or the down arrow) to slow down.
 
