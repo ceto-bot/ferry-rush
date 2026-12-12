@@ -68,7 +68,7 @@
 
   // the fork: highway vs gravel shortcut
   const FORK_AT = 0.30, BRANCH_LEN = 0.36;  // fractions of the run
-  const FORK_LEN = 900, WEDGE = 40;          // the grass island between the two roads
+  const FORK_LEN = 900, WEDGE = 26;          // half-width of the grass median between the two roads
   const GRAVEL_MAX = 0.85;                   // top speed on gravel
   const GRAVEL_GAIN = 1.3;                   // shortcut: each metre of gravel counts this much
   const FLAT_TIME = 3.5, FLAT_MAX = 0.4;     // flat tire: seconds, and top-speed fraction
@@ -248,15 +248,15 @@
   // ---- the road layout: asphalt, the fork, gravel ----
   function wedgeHalf(k){
     if(k<0) return 0;
+    const BL=run.mergeWY-run.forkWY;            // the two roads stay apart until they merge
+    if(k>=BL) return 0;
     if(k<400) return k/400*WEDGE;
-    if(k<600) return WEDGE;
-    if(k<FORK_LEN) return WEDGE*(FORK_LEN-k)/(FORK_LEN-600);
-    return 0;
+    if(k>BL-400) return WEDGE*(BL-k)/400;
+    return WEDGE;
   }
   function surfaceAt(P){
     if(P<run.forkWY) return "asph";
-    if(P<run.forkWY+FORK_LEN || run.route===null) return "fork";
-    if(run.route==="grav" && P<run.mergeWY) return "grav";
+    if(P<run.mergeWY){ if(!run.route) return "fork"; return run.route==="grav"?"grav":"asph"; }
     return "asph";
   }
   function carSurface(){
@@ -266,16 +266,23 @@
     return run.car.x+CAR_W/2>MID?"grav":"asph";
   }
   function roadSegments(){
-    const f=run.forkWY, fe=f+FORK_LEN, segs=[{p0:-1e9,p1:f,kind:"asph"},{p0:f,p1:fe,kind:"fork"}];
-    if(run.route==="grav"){ segs.push({p0:fe,p1:run.mergeWY,kind:"grav"},{p0:run.mergeWY,p1:1e9,kind:"asph"}); }
-    else if(run.route==="hwy") segs.push({p0:fe,p1:1e9,kind:"asph"});
-    else segs.push({p0:fe,p1:1e9,kind:"fork"});
-    return segs;
+    // highway on the left, gravel on the right, side by side until they merge
+    return [{p0:-1e9,p1:run.forkWY,kind:"asph"},{p0:run.forkWY,p1:run.mergeWY,kind:"fork"},{p0:run.mergeWY,p1:1e9,kind:"asph"}];
+  }
+  function bounds(P,side){ // drivable band at world position P; side "hwy" or "grav" inside the split
+    const k=P-run.forkWY, hw=wedgeHalf(k);
+    if(!side || k<0 || P>=run.mergeWY) return {lo:ROAD_L, hi:ROAD_R};
+    return side==="hwy" ? {lo:ROAD_L, hi:MID-hw} : {lo:MID+hw, hi:ROAD_R};
   }
 
   // ---- spawners ----
   function spawnObstacle(surface){
     const r=Math.random(), o={y:-90, dead:false};
+    const P=run.worldY+CAR_Y+90, inSplit=P>=run.forkWY && P<run.mergeWY;
+    let side=run.route;
+    if(inSplit && !side){ side=Math.random()<.5?"hwy":"grav"; surface=side==="grav"?"grav":"asph"; }
+    const {lo:ROAD_L, hi:ROAD_R}=bounds(P, inSplit?side:null);
+    o.lo=ROAD_L; o.hi=ROAD_R;
     if(surface==="grav") o.type = r<0.33?"pothole": r<0.53?"washout": r<0.8?"rock":"deer";
     else o.type = r<0.42?"traffic": r<0.58?"rv": r<0.76?"deer": r<0.9?"pothole":"cyclist";
     const t=o.type;
@@ -288,7 +295,7 @@
       o.x = o.side<0 ? ROAD_L-4 : ROAD_R-o.w+4;
       o.tell=0.7; o.darting=false; o.vx = o.side<0? 150 : -150; o.col="#8a5a33"; }
     else if(t==="pothole"){ o.w=44; o.h=22; o.own=0; o.x=rand(ROAD_L, ROAD_R-o.w); }
-    else if(t==="washout"){ o.w=rand(140,185); o.h=38; o.own=0; o.x=Math.random()<.5?ROAD_L:ROAD_R-o.w; }
+    else if(t==="washout"){ o.w=Math.min(rand(140,185), ROAD_R-ROAD_L-CAR_W-16); o.h=38; o.own=0; o.x=Math.random()<.5?ROAD_L:ROAD_R-o.w; }
     else if(t==="rock"){ o.w=26; o.h=16; o.own=0; o.x=rand(ROAD_L, ROAD_R-o.w); }
     else { o.w=18; o.h=40; o.own=run.obsSpeedBase*0.4; o.col="#e0843c";
       o.x = Math.random()<.5? ROAD_L+2 : ROAD_R-o.w-2; }
@@ -371,7 +378,7 @@
     for(const o of run.obstacles){
       o.y += (c.spd-o.own)*dt;
       if(o.type==="rv" && o.drift){ o.x+=o.drift*dt;
-        if(o.x<ROAD_L||o.x>ROAD_R-o.w){ o.drift*=-1; o.x=clamp(o.x,ROAD_L,ROAD_R-o.w);} }
+        if(o.x<o.lo||o.x>o.hi-o.w){ o.drift*=-1; o.x=clamp(o.x,o.lo,o.hi-o.w);} }
       if(o.type==="deer"){
         if(!o.darting){ o.tell-=dt; if(o.tell<=0) o.darting=true; }
         else { o.x+=o.vx*dt; }
@@ -409,7 +416,7 @@
     c.x=clamp(c.x, ROAD_L-SHOULDER, ROAD_R-CAR_W+SHOULDER);
     // once you've picked a side of the fork, the island keeps you there
     const k=run.worldY-run.forkWY;
-    if(run.route && k>=0 && k<FORK_LEN+CAR_H){
+    if(run.route && k>=0 && run.worldY<run.mergeWY+CAR_H){
       const hw=Math.max(wedgeHalf(k), wedgeHalf(k-CAR_H));
       const lim = run.route==="hwy" ? clamp(c.x, ROAD_L-SHOULDER, MID-hw-CAR_W) : clamp(c.x, MID+hw, ROAD_R-CAR_W+SHOULDER);
       if(k<150) c.x += (lim-c.x)*Math.min(1,dt*14); else c.x=lim;
@@ -488,7 +495,7 @@
     const st=run.stop, c=run.car;
     st.t+=dt;
     c.spd=Math.max(0, c.spd-1300*dt);
-    const tx=ROAD_R-CAR_W-6;
+    const tx=bounds(run.worldY, run.route).hi-CAR_W-6;
     c.x += (tx-c.x)*Math.min(1,dt*3);
     st.copY += (CAR_Y-CAR_H-24-st.copY)*Math.min(1,dt*2.6);
     if(st.copY<CAR_Y) st.copX += (tx-st.copX)*Math.min(1,dt*3);
@@ -696,8 +703,14 @@
     ctx.save(); ctx.clip(asph);
     ctx.strokeStyle="rgba(255,255,255,.55)"; ctx.lineWidth=4; ctx.setLineDash([26,26]);
     const off=(run.worldY % 52);
-    for(let i=1;i<3;i++){ const lx=ROAD_L+LANE_W*i/3;
-      ctx.beginPath(); ctx.moveTo(lx,-52+off); ctx.lineTo(lx,H); ctx.stroke(); }
+    const sTop=Math.max(-60,toY(run.mergeWY)), sBot=Math.min(H+60,toY(run.forkWY));
+    for(let i=1;i<3;i++){ const lx=ROAD_L+LANE_W*i/3;   // full-width road: skip the split stretch
+      for(const [a,b] of [[-60,sTop],[sBot,H+60]]){ if(b<=a) continue;
+        ctx.save(); ctx.beginPath(); ctx.rect(0,a,W,b-a); ctx.clip();
+        ctx.beginPath(); ctx.moveTo(lx,-52+off); ctx.lineTo(lx,H); ctx.stroke(); ctx.restore(); } }
+    if(sBot>sTop){ const lx=(ROAD_L+MID-WEDGE)/2;          // the highway branch's own centre line
+      ctx.save(); ctx.beginPath(); ctx.rect(0,sTop,W,sBot-sTop); ctx.clip();
+      ctx.beginPath(); ctx.moveTo(lx,-52+off); ctx.lineTo(lx,H); ctx.stroke(); ctx.restore(); }
     ctx.setLineDash([]);
     ctx.restore();
 
@@ -705,13 +718,21 @@
     ctx.fillStyle="#d8d2b8"; ctx.fillRect(ROAD_L-13,0,3,H); ctx.fillRect(ROAD_R+8,0,3,H);
 
     // grass island at the fork
-    const f=run.forkWY, tip=toY(f), top=toY(f+FORK_LEN);
+    // grass median between the highway and the gravel road, from the fork to the merge
+    const f=run.forkWY, mg=run.mergeWY, tip=toY(f), top=toY(mg);
     if(tip>-20 && top<H+20){
       ctx.fillStyle=getCss("--grass"); ctx.beginPath();
-      ctx.moveTo(MID,tip); ctx.lineTo(MID-WEDGE,toY(f+400)); ctx.lineTo(MID-WEDGE,toY(f+600));
-      ctx.lineTo(MID,top); ctx.lineTo(MID+WEDGE,toY(f+600)); ctx.lineTo(MID+WEDGE,toY(f+400));
+      ctx.moveTo(MID,tip); ctx.lineTo(MID-WEDGE,toY(f+400)); ctx.lineTo(MID-WEDGE,toY(mg-400));
+      ctx.lineTo(MID,top); ctx.lineTo(MID+WEDGE,toY(mg-400)); ctx.lineTo(MID+WEDGE,toY(f+400));
       ctx.closePath(); ctx.fill();
       ctx.strokeStyle="#d8d2b8"; ctx.lineWidth=3; ctx.stroke();
+      // trees along the median
+      const first=Math.max(f+500, Math.floor((run.worldY-200)/260)*260), last=Math.min(mg-500, run.worldY+CAR_Y+200);
+      for(let p=Math.ceil(first/260)*260; p<=last; p+=260){
+        const ty=toY(p), tr=10+((p/260)%3)*2;
+        ctx.fillStyle="#234a2c"; ctx.beginPath(); ctx.arc(MID,ty,tr,0,7); ctx.fill();
+        ctx.fillStyle="#5b3b22"; ctx.fillRect(MID-2,ty+tr-2,4,6);
+      }
       // chevron marker at the tip
       if(run.route===null){
         const on=((performance.now()/220)|0)%2===0;
@@ -794,7 +815,7 @@
       const ly=toY(l.wy);
       if(ly<-300 || ly>H+160) continue;
       for(const x of [ROAD_L-44, ROAD_R+22]) signalHead(x, ly-62, l.phase);
-      if(l.cop) drawCop(ROAD_R+16, ly-250, false);
+      if(l.cop) drawCop(l.wy>run.forkWY && l.wy<run.mergeWY ? 8 : ROAD_R+16, ly-250, false);
     }
   }
   function signalHead(x,y,phase){
