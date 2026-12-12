@@ -223,6 +223,7 @@
     horn:()=>{beep(98,0.9,"sawtooth",0.07); beep(147,0.9,"sawtooth",0.05);},
     red:()=>beep(520,0.12,"square",0.05),
     gravel:()=>tone(240,120,0.2,"triangle",0.06),
+    fork:()=>{[660,880,660,880].forEach((f,i)=>later(i*140,()=>beep(f,0.12,"triangle",0.07)));},
     splash:()=>{
       beep(55,0.5,"sine",0.3);
       if(!AC||muted) return;
@@ -649,6 +650,7 @@
 
       // player car
       drawPlayer();
+      drawForkGantry();
 
       if(run.stop){ // siren wash
         ctx.fillStyle=((performance.now()/150|0)%2)?"rgba(255,40,40,.10)":"rgba(40,90,255,.10)";
@@ -712,12 +714,49 @@
       ctx.strokeStyle="#d8d2b8"; ctx.lineWidth=3; ctx.stroke();
       // chevron marker at the tip
       if(run.route===null){
-        ctx.fillStyle="#ffcf4a"; ctx.fillRect(MID-10,tip-34,20,26);
-        ctx.fillStyle="#111"; ctx.font="bold 14px monospace"; ctx.textAlign="center"; ctx.fillText("<>",MID,tip-16);
+        const on=((performance.now()/220)|0)%2===0;
+        ctx.fillStyle="#555"; ctx.fillRect(MID-2,tip-12,4,12);
+        ctx.fillStyle="#111"; ctx.fillRect(MID-34,tip-46,68,34);
+        ctx.fillStyle=on?"#ffcf4a":"#c79a20"; ctx.fillRect(MID-31,tip-43,62,28);
+        ctx.fillStyle="#111"; ctx.font="bold 18px ui-monospace,monospace"; ctx.textAlign="center";
+        ctx.fillText("◄  ►",MID,tip-23);
+      }
+    }
+    // painted lane arrows and a solid divider leading into the fork
+    if(run.route===null){
+      const d0=toY(f-900), d1=toY(f);
+      if(d1>-20 && d0<H+20){
+        ctx.fillStyle="#ffcf4a"; ctx.fillRect(MID-3,Math.max(-10,d1),2,Math.min(H+10,d0)-Math.max(-10,d1));
+        ctx.fillRect(MID+1,Math.max(-10,d1),2,Math.min(H+10,d0)-Math.max(-10,d1));
+      }
+      for(const back of [240,560,880]){
+        const ay=toY(f-back); if(ay<-60||ay>H+60) continue;
+        laneArrow((ROAD_L+MID)/2, ay, -1, "rgba(238,244,244,.85)");
+        laneArrow((MID+ROAD_R)/2, ay, 1, "rgba(224,176,112,.95)");
       }
     }
   }
 
+  function laneArrow(cx,cy,dir,col){ // a painted arrow bending left (dir -1) or right (dir 1)
+    ctx.save(); ctx.translate(cx,cy); ctx.fillStyle=col;
+    ctx.fillRect(-4,0,8,34);                       // stem
+    ctx.beginPath(); ctx.moveTo(-4,4); ctx.lineTo(4,4); ctx.lineTo(4+dir*16,-14); ctx.lineTo(-4+dir*16,-14); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(dir*30,-28); ctx.lineTo(dir*8,-24); ctx.lineTo(dir*26,-6); ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+  function drawForkGantry(){ // overhead sign over the road, drawn above the cars
+    if(run.route!==null) return;
+    const gy=toY(run.forkWY-1300); if(gy<-70 || gy>H+20) return;
+    ctx.fillStyle="#6b7478"; ctx.fillRect(ROAD_L-16,gy+44,ROAD_R-ROAD_L+32,5);
+    ctx.fillRect(ROAD_L-18,gy-4,5,56); ctx.fillRect(ROAD_R+13,gy-4,5,56);
+    const half=(ROAD_R-ROAD_L)/2-6;
+    const panel=(x,col,a,b)=>{ ctx.fillStyle=col; ctx.fillRect(x,gy,half,42);
+      ctx.strokeStyle="#eef4f4"; ctx.lineWidth=2; ctx.strokeRect(x+2,gy+2,half-4,38);
+      ctx.fillStyle="#eef4f4"; ctx.textAlign="center"; ctx.font="bold 13px ui-monospace,monospace"; ctx.fillText(a,x+half/2,gy+19);
+      ctx.font="10px ui-monospace,monospace"; ctx.fillText(b,x+half/2,gy+34); };
+    panel(ROAD_L+2,"#0b6b3a","◄ HWY 101","lights, cops");
+    panel(MID+4,"#7a5528","SHORTCUT ►","gravel, x1.3");
+  }
   function drawRouteSigns(){
     const sy=toY(run.forkWY-260);
     if(sy>-60 && sy<H+20){
@@ -950,13 +989,21 @@
     // fork banner
     const toFork=run.forkWY-run.worldY;
     if(run.route===null && toFork>0 && toFork<2600){
-      boardBox(10,rowY,W-20,46);
-      ctx.textAlign="center"; ctx.fillStyle=getCss("--amber"); ctx.font="bold 11px ui-monospace,monospace";
-      ctx.fillText("FORK AHEAD: STAY LEFT OR RIGHT", MID, rowY+17);
-      ctx.font="10px ui-monospace,monospace";
-      ctx.textAlign="left"; ctx.fillStyle="#9fd3ff"; ctx.fillText("◄ HWY 101: lights, cops", 18, rowY+36);
-      ctx.textAlign="right"; ctx.fillStyle="#e0b070"; ctx.fillText("gravel: fast, rough ►", W-18, rowY+36);
-      rowY+=52;
+      if(!run.forkWarned){ run.forkWarned=true; sfx.fork(); }
+      const close=toFork<900, flash=close && ((performance.now()/250)|0)%2===0;
+      const left=run.car.x+CAR_W/2<MID;
+      boardBox(10,rowY,W-20,58);
+      if(close){ ctx.strokeStyle=flash?"#ffcf4a":"#7a6020"; ctx.lineWidth=3; ctx.strokeRect(11.5,rowY+1.5,W-23,55); }
+      ctx.textAlign="center"; ctx.fillStyle="#ffcf4a"; ctx.font="bold 15px ui-monospace,monospace";
+      ctx.fillText("FORK IN "+Math.max(0,toFork/10|0)+" m: PICK A SIDE", MID, rowY+21);
+      const hw=(W-36)/2;
+      ctx.fillStyle=left?"rgba(159,211,255,.22)":"rgba(0,0,0,0)"; ctx.fillRect(16,rowY+30,hw,22);
+      ctx.fillStyle=!left?"rgba(224,176,112,.25)":"rgba(0,0,0,0)"; ctx.fillRect(20+hw,rowY+30,hw,22);
+      ctx.font=(left?"bold ":"")+"11px ui-monospace,monospace";
+      ctx.textAlign="left"; ctx.fillStyle="#9fd3ff"; ctx.fillText("◄ HWY 101: lights, cops", 20, rowY+45);
+      ctx.font=(!left?"bold ":"")+"11px ui-monospace,monospace";
+      ctx.textAlign="right"; ctx.fillStyle="#e0b070"; ctx.fillText("gravel: fast, rough ►", W-20, rowY+45);
+      rowY+=64;
     } else if(run.route && !run.merged && !T){
       ctx.textAlign="left"; ctx.fillStyle="rgba(11,42,51,.8)"; ctx.fillRect(10,rowY,run.route==="grav"?196:96,18);
       ctx.fillStyle=run.route==="grav"?"#e0b070":"#9fd3ff"; ctx.font="10px ui-monospace,monospace";
